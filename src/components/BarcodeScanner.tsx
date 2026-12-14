@@ -79,11 +79,15 @@ export function BarcodeScanner({
       try {
         const hints = new Map();
         hints.set(DecodeHintType.POSSIBLE_FORMATS, [
+          BarcodeFormat.CODE_39,
+          BarcodeFormat.CODE_128,
+          BarcodeFormat.CODE_93,
+          BarcodeFormat.ITF,
+          BarcodeFormat.CODABAR,
           BarcodeFormat.EAN_13,
           BarcodeFormat.EAN_8,
           BarcodeFormat.UPC_A,
           BarcodeFormat.UPC_E,
-          BarcodeFormat.CODE_128,
         ]);
         hints.set(DecodeHintType.TRY_HARDER, true);
 
@@ -243,7 +247,7 @@ export function BarcodeScanner({
             </div>
 
             <span className="mt-3 rounded-full bg-slate-950/75 px-3 py-1 text-xs font-semibold text-white/90 backdrop-blur">
-              {paused ? 'Escáner en pausa' : 'Apunta al código de barras (EAN / UPC)'}
+              {paused ? 'Escáner en pausa' : 'Apunta al código de barras (Betterware / EAN / UPC)'}
             </span>
           </div>
         )}

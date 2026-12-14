@@ -156,25 +156,23 @@ export function ScannerPage() {
   return (
     <div className="mx-auto max-w-lg px-4 pt-4 nav-bottom-spacer">
       {/* Encabezado */}
-      <header className="mb-3 flex items-center justify-between">
+      <header className="mb-3 flex items-center justify-between gap-2">
         <div>
           <p className="text-xs font-bold uppercase tracking-wider text-brand-600">{STORE_NAME}</p>
           <h1 className="text-xl font-extrabold tracking-tight text-slate-900">Escáner Rápido</h1>
         </div>
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
-            mode === 'entrada'
-              ? 'bg-brand-100 text-brand-800'
-              : 'bg-red-100 text-red-700'
-          }`}
+        <button
+          type="button"
+          onClick={() => {
+            setPendingBarcode('');
+            setEditingProduct(null);
+            setRegisterModalOpen(true);
+          }}
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-2xl bg-slate-900 px-3.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-slate-800 active:scale-95"
         >
-          <span
-            className={`h-2 w-2 rounded-full ${
-              mode === 'entrada' ? 'bg-brand-500' : 'bg-coral-500'
-            }`}
-          />
-          {mode === 'entrada' ? 'Sumando +1' : 'Vendiendo -1'}
-        </span>
+          <Sparkles className="h-3.5 w-3.5 text-teal-300" />
+          Desde catálogo
+        </button>
       </header>
 
       {/* Selector de Modo táctil (Entrada / Venta) */}

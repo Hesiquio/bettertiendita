@@ -1,8 +1,18 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { Camera, ImagePlus, Loader2, PackageCheck, Trash2 } from 'lucide-react';
+import {
+  BookOpen,
+  Camera,
+  CheckCircle2,
+  ImagePlus,
+  Loader2,
+  PackageCheck,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { ModalDialog } from './ModalDialog';
 import { CATEGORIAS, type Producto } from '../types/database';
 import { compressImage } from '../utils/imageCompressor';
+import { extractCatalogProductFromBlob } from '../services/catalogExtractorService';
 import {
   actualizarProducto,
   crearProducto,
@@ -28,6 +38,8 @@ export function ProductFormModal({
   const idPrefix = useId();
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  const catalogCameraInputRef = useRef<HTMLInputElement>(null);
+  const catalogGalleryInputRef = useRef<HTMLInputElement>(null);
 
   const [codigoBarras, setCodigoBarras] = useState('');
   const [nombre, setNombre] = useState('');
@@ -42,12 +54,18 @@ export function ProductFormModal({
   const [pendingBlob, setPendingBlob] = useState<Blob | null>(null);
   const [existingImageUrl, setExistingImageUrl] = useState<string | null>(null);
   const [compressing, setCompressing] = useState(false);
+  const [analyzingCatalog, setAnalyzingCatalog] = useState(false);
+  const [catalogNotice, setCatalogNotice] = useState<{
+    type: 'success' | 'warning';
+    text: string;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setFormError(null);
+    setCatalogNotice(null);
     setPendingBlob(null);
 
     if (productToEdit) {
@@ -104,6 +122,92 @@ export function ProductFormModal({
       setFormError(err instanceof Error ? err.message : 'No se pudo procesar la foto.');
     } finally {
       setCompressing(false);
+    }
+  };
+
+  /**
+   * Toma una foto o captura de página del catálogo, la analiza con IA para llenar
+   * automáticamente los campos y además la deja lista como foto del producto.
+   */
+  const handleCatalogImagePicked = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setFormError(null);
+    setCatalogNotice(null);
+    setAnalyzingCatalog(true);
+
+    try {
+      // 1) Versión nítida de 1080px para lectura precisa de precios y letras pequeñas
+      const forAi = await compressImage(file, 1080, 0.86);
+      // 2) Versión ligera de 800px para guardar en Supabase Storage como foto del producto
+      const forStorage = await compressImage(file, 800, 0.82);
+
+      // Revocar preview de AI (no se usa en pantalla)
+      URL.revokeObjectURL(forAi.previewUrl);
+
+      // Si aún no hay foto seleccionada (o estamos registrando uno nuevo), usar esta captura
+      if (!previewUrl || !isEditing) {
+        if (previewUrl && previewUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(previewUrl);
+        }
+        setPendingBlob(forStorage.blob);
+        setPreviewUrl(forStorage.previewUrl);
+      } else {
+        URL.revokeObjectURL(forStorage.previewUrl);
+      }
+
+      const extracted = await extractCatalogProductFromBlob(forAi.blob);
+      let filledCount = 0;
+
+      // Respetar el código si ya vino escaneado de la caja; si estaba vacío, autollenar
+      if (!codigoBarras.trim() && extracted.codigo_barras) {
+        setCodigoBarras(extracted.codigo_barras);
+        filledCount += 1;
+      }
+      if (extracted.nombre) {
+        setNombre(extracted.nombre);
+        filledCount += 1;
+      }
+      if (extracted.precio_catalogo !== null) {
+        setPrecioCatalogo(String(extracted.precio_catalogo));
+        filledCount += 1;
+      }
+      if (extracted.precio_oferta !== null) {
+        setPrecioOferta(String(extracted.precio_oferta));
+        filledCount += 1;
+      }
+      if (extracted.categoria && CATEGORIAS.includes(extracted.categoria as (typeof CATEGORIAS)[number])) {
+        setCategoria(extracted.categoria);
+        filledCount += 1;
+      }
+      if (extracted.descripcion) {
+        setDescripcion(extracted.descripcion);
+        filledCount += 1;
+      }
+
+      if (filledCount > 0) {
+        setCatalogNotice({
+          type: 'success',
+          text: `¡Listo! Se detectaron ${filledCount} campos del catálogo. Revisa los datos y guarda.`,
+        });
+      } else {
+        setCatalogNotice({
+          type: 'warning',
+          text: 'Guardamos la imagen, pero no pudimos leer el texto con claridad. Completa los campos manualmente.',
+        });
+      }
+    } catch (err) {
+      setCatalogNotice({
+        type: 'warning',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo leer el catálogo automáticamente. Puedes llenar los campos manualmente.',
+      });
+    } finally {
+      setAnalyzingCatalog(false);
     }
   };
 
@@ -189,6 +293,8 @@ export function ProductFormModal({
     }
   };
 
+  const isBusy = saving || compressing || analyzingCatalog;
+
   return (
     <ModalDialog
       open={open}
@@ -197,9 +303,9 @@ export function ProductFormModal({
       subtitle={
         isEditing
           ? 'Actualiza precios, foto o existencias.'
-          : 'Código nuevo detectado. Completa los datos y guarda en 10 segundos.'
+          : 'Toma foto al catálogo para autollenar o completa los datos manualmente.'
       }
-      lightDismiss={!saving}
+      lightDismiss={!saving && !analyzingCatalog}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {formError && (
@@ -211,7 +317,98 @@ export function ProductFormModal({
           </div>
         )}
 
-        {/* Fotografía con compresión automática a 800px */}
+        {/* Autollenado mágico desde foto o captura del catálogo */}
+        <div className="rounded-3xl border border-brand-200 bg-gradient-to-br from-brand-50 via-white to-teal-50/70 p-3.5 shadow-xs">
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-brand-500 text-white shadow-sm">
+              <Sparkles className="h-4.5 w-4.5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-extrabold text-slate-900">
+                Autollenar desde el catálogo
+              </p>
+              <p className="text-xs leading-snug text-slate-600">
+                Toma foto o sube captura de la página del catálogo para llenar nombre, precios, código y detalles.
+              </p>
+            </div>
+          </div>
+
+          <input
+            ref={catalogCameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleCatalogImagePicked}
+            className="visually-hidden"
+            id={`${idPrefix}-catalog-camera`}
+          />
+          <input
+            ref={catalogGalleryInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleCatalogImagePicked}
+            className="visually-hidden"
+            id={`${idPrefix}-catalog-gallery`}
+          />
+
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => catalogCameraInputRef.current?.click()}
+              className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl bg-slate-900 px-3 text-xs font-extrabold text-white shadow-xs transition hover:bg-slate-800 active:scale-[0.98] disabled:opacity-50"
+            >
+              {analyzingCatalog ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <BookOpen className="h-4 w-4 text-teal-300" />
+              )}
+              Foto al catálogo
+            </button>
+
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => catalogGalleryInputRef.current?.click()}
+              className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl border border-brand-300 bg-white px-3 text-xs font-extrabold text-brand-800 shadow-xs transition hover:bg-brand-50 active:scale-[0.98] disabled:opacity-50"
+            >
+              {analyzingCatalog ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ImagePlus className="h-4 w-4 text-brand-600" />
+              )}
+              Subir captura
+            </button>
+          </div>
+
+          {analyzingCatalog && (
+            <div
+              role="status"
+              className="mt-2.5 flex items-center gap-2 rounded-2xl bg-brand-100/70 px-3 py-2 text-xs font-bold text-brand-900"
+            >
+              <Loader2 className="h-4 w-4 animate-spin text-brand-600" />
+              Leyendo nombre, precios, código y medidas del catálogo...
+            </div>
+          )}
+
+          {catalogNotice && !analyzingCatalog && (
+            <div
+              role="status"
+              className={`mt-2.5 flex items-start gap-2 rounded-2xl px-3 py-2 text-xs font-semibold ${
+                catalogNotice.type === 'success'
+                  ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'
+                  : 'bg-amber-50 text-amber-900 ring-1 ring-amber-200'
+              }`}
+            >
+              {catalogNotice.type === 'success' && (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+              )}
+              <span>{catalogNotice.text}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Fotografía del producto con compresión automática a 800px */}
         <div>
           <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-slate-500">
             Foto del producto (máx. 800px)
@@ -254,12 +451,12 @@ export function ProductFormModal({
               />
               <button
                 type="button"
-                disabled={compressing}
+                disabled={isBusy}
                 onClick={() => cameraInputRef.current?.click()}
-                className="flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-brand-500 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-brand-600 active:scale-[0.98]"
+                className="flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-brand-500 px-4 text-xs font-extrabold text-white shadow-sm transition hover:bg-brand-600 active:scale-[0.98] disabled:opacity-50"
               >
                 <Camera className="h-4 w-4" />
-                Tomar foto a la caja
+                {previewUrl ? 'Cambiar foto (cámara)' : 'Tomar foto a la caja'}
               </button>
 
               <input
@@ -272,24 +469,24 @@ export function ProductFormModal({
               />
               <button
                 type="button"
-                disabled={compressing}
+                disabled={isBusy}
                 onClick={() => galleryInputRef.current?.click()}
-                className="flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 active:scale-[0.98]"
+                className="flex min-h-10 items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 text-xs font-bold text-slate-700 transition hover:bg-slate-100 active:scale-[0.98] disabled:opacity-50"
               >
                 <ImagePlus className="h-4 w-4 text-brand-600" />
-                Elegir de galería
+                Elegir foto de galería
               </button>
             </div>
           </div>
         </div>
 
-        {/* Código de barras */}
+        {/* Código de barras / código Betterware */}
         <div>
           <label
             htmlFor={`${idPrefix}-barcode`}
             className="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-600"
           >
-            Código de barras <span aria-hidden="true" className="text-red-500">*</span>
+            Código de barras / clave <span aria-hidden="true" className="text-red-500">*</span>
           </label>
           <input
             id={`${idPrefix}-barcode`}
@@ -303,11 +500,11 @@ export function ProductFormModal({
             enterKeyHint="next"
             value={codigoBarras}
             onChange={(e) => setCodigoBarras(e.target.value)}
-            placeholder="Ej. 7501234567890"
+            placeholder="Ej. 22463 o 7501234567890"
             className="field-input min-h-12 w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 font-mono font-semibold text-slate-900 transition focus:border-brand-500 focus:bg-white"
           />
           <p className="field-error mt-1 items-center gap-1 text-xs font-medium text-red-600">
-            Ingresa el código de barras del producto.
+            Ingresa el código de barras o clave del producto.
           </p>
         </div>
 
@@ -328,7 +525,7 @@ export function ProductFormModal({
             enterKeyHint="next"
             value={nombre}
             onChange={(e) => setNombre(e.target.value)}
-            placeholder="Ej. Organizador Giratorio 360°"
+            placeholder="Ej. Fácil Mop"
             className="field-input min-h-12 w-full rounded-2xl border border-slate-300 bg-white px-4 font-medium text-slate-900 transition focus:border-brand-500"
           />
           <p className="field-error mt-1 items-center gap-1 text-xs font-medium text-red-600">
@@ -360,7 +557,7 @@ export function ProductFormModal({
                 enterKeyHint="next"
                 value={precioCatalogo}
                 onChange={(e) => setPrecioCatalogo(e.target.value)}
-                placeholder="199"
+                placeholder="850"
                 className="field-input min-h-12 w-full rounded-2xl border border-slate-300 bg-white pl-8 pr-3 font-bold text-slate-900 transition focus:border-brand-500"
               />
             </div>
@@ -387,7 +584,7 @@ export function ProductFormModal({
                 enterKeyHint="next"
                 value={precioOferta}
                 onChange={(e) => setPrecioOferta(e.target.value)}
-                placeholder="149"
+                placeholder="559"
                 className="min-h-12 w-full rounded-2xl border border-slate-300 bg-white pl-8 pr-3 font-bold text-coral-600 transition focus:border-coral-500"
               />
             </div>
@@ -455,7 +652,7 @@ export function ProductFormModal({
             rows={2}
             value={descripcion}
             onChange={(e) => setDescripcion(e.target.value)}
-            placeholder="Ej. Capacidad 1.5 L, plástico libre de BPA, ideal para refri."
+            placeholder="Ej. 5 L · Mango 1.2 m, cubeta 45×26×21 cm. Incluye repuesto."
             className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 transition focus:border-brand-500"
           />
         </div>
@@ -480,7 +677,7 @@ export function ProductFormModal({
         <div className="flex gap-3 pt-2">
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || analyzingCatalog}
             onClick={onClose}
             className="min-h-13 flex-1 rounded-2xl border border-slate-200 bg-slate-50 px-4 text-sm font-bold text-slate-700 transition hover:bg-slate-100"
           >
@@ -488,7 +685,7 @@ export function ProductFormModal({
           </button>
           <button
             type="submit"
-            disabled={saving || compressing}
+            disabled={isBusy}
             className="flex min-h-13 flex-[1.5] items-center justify-center gap-2 rounded-2xl bg-brand-500 px-5 text-base font-extrabold text-white shadow-lg shadow-brand-500/25 transition hover:bg-brand-600 active:scale-[0.98] disabled:opacity-60"
           >
             {saving ? (
