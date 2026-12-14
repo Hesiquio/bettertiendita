@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --color-brand-50: #effcf9;
+  --color-brand-100: #d1faf2;
+  --color-brand-200: #a3f3e6;
+  --color-brand-300: #66e4d3;
+  --color-brand-400: #29ccba;
+  --color-brand-500: #00a896;
+  --color-brand-600: #00897b;
+  --color-brand-700: #046d63;
+  --color-brand-800: #085751;
+  --color-brand-900: #0c4844;
+  --color-coral-500: #ff5a5f;
+  --color-coral-600: #e5484d;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+    accent-color: #00a896;
+  }
+
+  /* Evitar zoom automático en iOS y garantizar targets táctiles cómodos */
+  input,
+  select,
+  textarea {
+    font: inherit;
+    font-size: max(1rem, 1em);
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 3px solid #00a896;
+    outline-offset: 2px;
+  }
+}
+
+/* Native <dialog> modal scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background-color: rgb(15 23 42 / 0.56);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Validación diferida después de interacción (:user-invalid) */
+.field-input:user-invalid {
+  border-color: #dc2626;
+  background-color: #fef2f2;
+}
+
+.field-input:user-invalid + .field-error {
+  display: flex;
+}
+
+.field-error {
+  display: none;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Safe area bottom padding para notch / barra de gestos iOS y Android */
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.nav-bottom-spacer {
+  padding-bottom: calc(5.25rem + env(safe-area-inset-bottom));
+}
+
+/* Animación sutil para línea de escaneo */
+@keyframes scan-beam {
+  0%, 100% {
+    transform: translateY(-48px);
+    opacity: 0.7;
+  }
+  50% {
+    transform: translateY(48px);
+    opacity: 1;
+  }
+}
+
+.animate-scan-beam {
+  animation: scan-beam 2s ease-in-out infinite;
+}
+
+/* Ocultar scrollbar en tiras horizontales de categorías manteniendo accesibilidad */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
