@@ -3,6 +3,7 @@ import {
   BookOpen,
   Camera,
   CheckCircle2,
+  Globe,
   ImagePlus,
   Loader2,
   PackageCheck,
@@ -10,7 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ModalDialog } from './ModalDialog';
-import { CATEGORIAS, type Producto } from '../types/database';
+import { CATEGORIAS, type Producto, type ProductoGlobal } from '../types/database';
 import { compressImage } from '../utils/imageCompressor';
 import { extractCatalogProductFromBlob } from '../services/catalogExtractorService';
 import {
@@ -23,6 +24,7 @@ interface ProductFormModalProps {
   open: boolean;
   onClose: () => void;
   initialBarcode?: string;
+  globalTemplate?: ProductoGlobal | null;
   productToEdit?: Producto | null;
   onSaved: (producto: Producto, isNew: boolean) => void;
 }
@@ -31,6 +33,7 @@ export function ProductFormModal({
   open,
   onClose,
   initialBarcode = '',
+  globalTemplate = null,
   productToEdit = null,
   onSaved,
 }: ProductFormModalProps) {
@@ -81,6 +84,21 @@ export function ProductFormModal({
       setActivo(productToEdit.activo);
       setExistingImageUrl(productToEdit.imagen_url);
       setPreviewUrl(productToEdit.imagen_url);
+    } else if (globalTemplate) {
+      setCodigoBarras(globalTemplate.codigo_barras || initialBarcode);
+      setNombre(globalTemplate.nombre);
+      setDescripcion(globalTemplate.descripcion ?? '');
+      setPrecioCatalogo(String(globalTemplate.precio_sugerido));
+      setPrecioOferta(
+        globalTemplate.precio_oferta_sugerido !== null
+          ? String(globalTemplate.precio_oferta_sugerido)
+          : ''
+      );
+      setStock('1');
+      setCategoria(globalTemplate.categoria || 'General');
+      setActivo(true);
+      setExistingImageUrl(globalTemplate.imagen_url);
+      setPreviewUrl(globalTemplate.imagen_url);
     } else {
       setCodigoBarras(initialBarcode);
       setNombre('');
@@ -93,7 +111,7 @@ export function ProductFormModal({
       setExistingImageUrl(null);
       setPreviewUrl(null);
     }
-  }, [open, initialBarcode, productToEdit]);
+  }, [open, initialBarcode, globalTemplate, productToEdit]);
 
   // Limpiar URL temporal de vista previa al desmontar o cambiar
   useEffect(() => {
@@ -276,6 +294,7 @@ export function ProductFormModal({
         onSaved(updated, false);
       } else {
         const created = await crearProducto({
+          catalogo_id: globalTemplate?.id ?? null,
           codigo_barras: codigoBarras,
           nombre,
           descripcion: descripcion || null,
@@ -317,6 +336,16 @@ export function ProductFormModal({
             className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
           >
             {formError}
+          </div>
+        )}
+
+        {globalTemplate && !isEditing && (
+          <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-xs font-semibold text-emerald-900">
+            <Globe className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+            <span>
+              <strong>¡Encontrado en el Banco Global!</strong> Reutilizamos la foto (0 KB extra) y
+              los datos base. Puedes personalizar precio, nombre o stock solo para tu tiendita.
+            </span>
           </div>
         )}
 
@@ -426,6 +455,7 @@ export function ProductFormModal({
                   <img
                     src={previewUrl}
                     alt="Vista previa del producto"
+                    crossOrigin="anonymous"
                     className="h-full w-full object-cover"
                   />
                   <button

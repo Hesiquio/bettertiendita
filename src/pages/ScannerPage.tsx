@@ -9,16 +9,25 @@ import {
   Plus,
   ShoppingBag,
   Sparkles,
+  Store,
 } from 'lucide-react';
 import { BarcodeScanner } from '../components/BarcodeScanner';
 import { ProductFormModal } from '../components/ProductFormModal';
+import { StoreProfileModal } from '../components/StoreProfileModal';
 import { useToast } from '../components/ToastProvider';
+import { useAuth } from '../contexts/AuthContext';
 import { STORE_NAME } from '../lib/supabase';
 import {
+  buscarEnBancoGlobal,
   buscarPorCodigoBarras,
   registrarMovimientoStock,
 } from '../services/inventoryService';
-import { getPrecioEfectivo, tieneOferta, type Producto } from '../types/database';
+import {
+  getPrecioEfectivo,
+  tieneOferta,
+  type Producto,
+  type ProductoGlobal,
+} from '../types/database';
 import {
   playEntradaFeedback,
   playErrorFeedback,
@@ -31,6 +40,7 @@ type ScannerMode = 'entrada' | 'venta';
 
 export function ScannerPage() {
   const { showToast } = useToast();
+  const { perfil } = useAuth();
 
   const [mode, setMode] = useState<ScannerMode>('entrada');
   const [processing, setProcessing] = useState(false);
@@ -42,7 +52,9 @@ export function ScannerPage() {
 
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [pendingBarcode, setPendingBarcode] = useState('');
+  const [globalMatch, setGlobalMatch] = useState<ProductoGlobal | null>(null);
   const [editingProduct, setEditingProduct] = useState<Producto | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
 
   const processBarcode = useCallback(
     async (rawCode: string) => {
@@ -54,10 +66,20 @@ export function ScannerPage() {
         const producto = await buscarPorCodigoBarras(code);
 
         if (!producto) {
+          // Buscar en el Banco Global antes de pedir llenar todo desde cero
+          const globalFound = await buscarEnBancoGlobal(code).catch(() => null);
           playNuevoCodigoFeedback();
           setPendingBarcode(code);
+          setGlobalMatch(globalFound);
           setEditingProduct(null);
           setRegisterModalOpen(true);
+          if (globalFound) {
+            showToast(
+              `Encontrado en Banco Global: ${globalFound.nombre}`,
+              'info',
+              'Revisa tus precios y stock y presiona Guardar.'
+            );
+          }
           return;
         }
 
@@ -157,22 +179,35 @@ export function ScannerPage() {
     <div className="mx-auto max-w-lg px-4 pt-4 nav-bottom-spacer">
       {/* Encabezado */}
       <header className="mb-3 flex items-center justify-between gap-2">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-brand-600">{STORE_NAME}</p>
+        <div className="min-w-0">
+          <p className="truncate text-xs font-bold uppercase tracking-wider text-brand-600">
+            {perfil?.nombre_tienda || STORE_NAME}
+          </p>
           <h1 className="text-xl font-extrabold tracking-tight text-slate-900">Escáner Rápido</h1>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setPendingBarcode('');
-            setEditingProduct(null);
-            setRegisterModalOpen(true);
-          }}
-          className="inline-flex min-h-10 items-center gap-1.5 rounded-2xl bg-slate-900 px-3.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-slate-800 active:scale-95"
-        >
-          <Sparkles className="h-3.5 w-3.5 text-teal-300" />
-          Desde catálogo
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setPendingBarcode('');
+              setGlobalMatch(null);
+              setEditingProduct(null);
+              setRegisterModalOpen(true);
+            }}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-2xl bg-slate-900 px-3 text-xs font-extrabold text-white shadow-xs transition hover:bg-slate-800 active:scale-95"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-teal-300" />
+            Catálogo
+          </button>
+          <button
+            type="button"
+            onClick={() => setProfileOpen(true)}
+            aria-label="Mi tiendita y cuenta"
+            className="flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-700 shadow-xs transition hover:bg-brand-50 hover:text-brand-700 active:scale-95"
+          >
+            <Store className="h-4.5 w-4.5" />
+          </button>
+        </div>
       </header>
 
       {/* Selector de Modo táctil (Entrada / Venta) */}
@@ -373,9 +408,11 @@ export function ScannerPage() {
         onClose={() => {
           setRegisterModalOpen(false);
           setEditingProduct(null);
+          setGlobalMatch(null);
           setPendingBarcode('');
         }}
         initialBarcode={pendingBarcode}
+        globalTemplate={globalMatch}
         productToEdit={editingProduct}
         onSaved={(saved, isNew) => {
           setLastProduct(saved);
@@ -390,6 +427,8 @@ export function ScannerPage() {
           );
         }}
       />
+
+      <StoreProfileModal open={profileOpen} onClose={() => setProfileOpen(false)} />
     </div>
   );
 }

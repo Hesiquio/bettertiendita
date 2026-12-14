@@ -16,13 +16,16 @@ export const supabase = createClient(
   supabaseAnonKey || 'placeholder-key',
   {
     auth: {
-      persistSession: false,
-      autoRefreshToken: false,
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
     },
   }
 );
 
 export const STORAGE_BUCKET = 'productos';
-export const STORE_NAME = (import.meta.env.VITE_STORE_NAME as string | undefined)?.trim() || 'BetterTiendita';
-export const WHATSAPP_PHONE = (import.meta.env.VITE_WHATSAPP_PHONE as string | undefined)?.replace(/\D/g, '') || '';
+export const STORE_NAME =
+  (import.meta.env.VITE_STORE_NAME as string | undefined)?.trim() || 'BetterTiendita';
+export const WHATSAPP_PHONE =
+  (import.meta.env.VITE_WHATSAPP_PHONE as string | undefined)?.replace(/\D/g, '') || '';
 export const ADMIN_PIN = (import.meta.env.VITE_ADMIN_PIN as string | undefined)?.trim() || '';

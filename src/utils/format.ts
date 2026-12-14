@@ -45,8 +45,13 @@ export function formatRelativeDay(iso: string): string {
   return formatDateTime(iso);
 }
 
-export function buildWhatsappProductUrl(nombre: string, precio: number): string {
+export function buildWhatsappProductUrl(
+  nombre: string,
+  precio: number,
+  phoneOverride?: string | null
+): string {
   const mensaje = `Hola, me interesa el producto: ${nombre} ($${formatPriceNumber(precio)}) que vi en tu catálogo disponible.`;
-  const base = WHATSAPP_PHONE ? `https://wa.me/${WHATSAPP_PHONE}` : 'https://wa.me/';
+  const cleanPhone = (phoneOverride ?? WHATSAPP_PHONE).replace(/\D/g, '');
+  const base = cleanPhone ? `https://wa.me/${cleanPhone}` : 'https://wa.me/';
   return `${base}?text=${encodeURIComponent(mensaje)}`;
 }

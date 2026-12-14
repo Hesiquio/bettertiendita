@@ -16,6 +16,7 @@ import {
   type StatusThemeId,
 } from '../components/WhatsappCanvas';
 import { useToast } from '../components/ToastProvider';
+import { useAuth } from '../contexts/AuthContext';
 import { STORE_NAME } from '../lib/supabase';
 import { listarProductos } from '../services/inventoryService';
 import { getPrecioEfectivo, type Producto } from '../types/database';
@@ -29,6 +30,8 @@ const HEADER_PRESETS = [
 
 export function StatusCreatorPage() {
   const { showToast } = useToast();
+  const { perfil } = useAuth();
+  const displayStoreName = perfil?.nombre_tienda || STORE_NAME;
 
   const [productos, setProductos] = useState<Producto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -162,7 +165,7 @@ export function StatusCreatorPage() {
     setExporting(true);
     try {
       const blob = await generateStatusBlob();
-      const file = new File([blob], `estado-${STORE_NAME.toLowerCase()}-${Date.now()}.png`, {
+      const file = new File([blob], `estado-${displayStoreName.toLowerCase().replace(/\s+/g, '-')}-${Date.now()}.png`, {
         type: 'image/png',
       });
 
@@ -252,7 +255,7 @@ export function StatusCreatorPage() {
                 themeId={themeId}
                 headerText={headerText}
                 footerText={footerText}
-                storeName={STORE_NAME}
+                storeName={displayStoreName}
               />
             </div>
           </div>

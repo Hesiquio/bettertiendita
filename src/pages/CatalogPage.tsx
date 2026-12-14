@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -7,39 +8,61 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Store,
   X,
 } from 'lucide-react';
 import { CatalogGridSkeleton } from '../components/Skeletons';
+import { useAuth } from '../contexts/AuthContext';
 import { STORE_NAME } from '../lib/supabase';
-import { listarProductos } from '../services/inventoryService';
+import { cargarCatalogoPublicoPorSlug } from '../services/inventoryService';
 import {
   CATEGORIAS,
   getPrecioEfectivo,
   tieneOferta,
+  type PerfilTienda,
   type Producto,
 } from '../types/database';
 import { buildWhatsappProductUrl, formatCurrency } from '../utils/format';
 
 export function CatalogPage() {
+  const { slug: routeSlug } = useParams<{ slug?: string }>();
+  const { perfil: authPerfil } = useAuth();
+
+  const activeSlug = routeSlug || authPerfil?.slug || '';
+
+  const [storePerfil, setStorePerfil] = useState<PerfilTienda | null>(null);
   const [productos, setProductos] = useState<Producto[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(activeSlug));
+  const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('Todas');
 
   const fetchCatalog = useCallback(async () => {
+    if (!activeSlug) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
+    setNotFound(false);
     try {
-      const data = await listarProductos(true);
-      setProductos(data);
+      const { perfil, productos: list } = await cargarCatalogoPublicoPorSlug(activeSlug);
+      if (!perfil) {
+        setNotFound(true);
+        setStorePerfil(null);
+        setProductos([]);
+      } else {
+        setStorePerfil(perfil);
+        setProductos(list);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo cargar el catálogo.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeSlug]);
 
   useEffect(() => {
     fetchCatalog();
@@ -63,6 +86,30 @@ export function CatalogPage() {
     });
   }, [productos, searchQuery, selectedCategory]);
 
+  if (!activeSlug) {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center bg-[#F4F8F8] px-5 text-center">
+        <div className="max-w-sm rounded-3xl bg-white p-6 shadow-xl">
+          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-50 text-brand-600">
+            <Store className="h-7 w-7" />
+          </div>
+          <h1 className="text-xl font-extrabold text-slate-900">Catálogo personalizado</h1>
+          <p className="mt-2 text-sm text-slate-600">
+            Pide a tu distribuidora su enlace personal de catálogo (por ejemplo{' '}
+            <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">/catalogo/su-tienda</code>)
+            o inicia sesión si eres administradora.
+          </p>
+          <Link
+            to="/login"
+            className="mt-5 inline-flex min-h-12 w-full items-center justify-center rounded-2xl bg-brand-500 px-4 text-sm font-extrabold text-white shadow hover:bg-brand-600"
+          >
+            Iniciar sesión
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-dvh bg-[#F4F8F8] pb-12">
       {/* Encabezado limpio para clientas */}
@@ -73,7 +120,7 @@ export function CatalogPage() {
             Entrega inmediata
           </div>
           <h1 className="mt-2.5 text-2xl font-extrabold tracking-tight sm:text-3xl">
-            {STORE_NAME}
+            {storePerfil?.nombre_tienda || STORE_NAME}
           </h1>
           <p className="mt-1 text-sm text-teal-50/90">
             Catálogo disponible hoy. Toca el botón de WhatsApp en cualquier producto para apartarlo.
@@ -155,7 +202,17 @@ export function CatalogPage() {
           </div>
         )}
 
-        {loading ? (
+        {notFound ? (
+          <div className="rounded-3xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
+            <Store className="mx-auto mb-3 h-12 w-12 text-slate-300" />
+            <p className="text-base font-extrabold text-slate-800">
+              No encontramos la tiendita &quot;{activeSlug}&quot;
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              Verifica el enlace con tu distribuidora.
+            </p>
+          </div>
+        ) : loading ? (
           <CatalogGridSkeleton />
         ) : filteredProducts.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
@@ -176,7 +233,11 @@ export function CatalogPage() {
             {filteredProducts.map((p) => {
               const isOffer = tieneOferta(p);
               const price = getPrecioEfectivo(p);
-              const whatsappUrl = buildWhatsappProductUrl(p.nombre, price);
+              const whatsappUrl = buildWhatsappProductUrl(
+                p.nombre,
+                price,
+                storePerfil?.whatsapp
+              );
 
               return (
                 <article

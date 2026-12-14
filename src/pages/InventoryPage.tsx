@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   ExternalLink,
+  Globe,
   Link2,
   Minus,
   Package,
@@ -10,13 +11,17 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Store,
   Trash2,
   X,
 } from 'lucide-react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { GlobalBankModal } from '../components/GlobalBankModal';
 import { ProductFormModal } from '../components/ProductFormModal';
 import { InventoryListSkeleton } from '../components/Skeletons';
+import { StoreProfileModal } from '../components/StoreProfileModal';
 import { useToast } from '../components/ToastProvider';
+import { useAuth } from '../contexts/AuthContext';
 import {
   eliminarProducto,
   listarProductos,
@@ -27,12 +32,14 @@ import {
   getPrecioEfectivo,
   tieneOferta,
   type Producto,
+  type ProductoGlobal,
 } from '../types/database';
 import { playEntradaFeedback, playErrorFeedback } from '../utils/audioFeedback';
 import { formatCurrency } from '../utils/format';
 
 export function InventoryPage() {
   const { showToast } = useToast();
+  const { perfil } = useAuth();
 
   const [productos, setProductos] = useState<Producto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -44,9 +51,19 @@ export function InventoryPage() {
 
   const [busyProductId, setBusyProductId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [globalBankOpen, setGlobalBankOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [globalTemplate, setGlobalTemplate] = useState<ProductoGlobal | null>(null);
   const [productToEdit, setProductToEdit] = useState<Producto | null>(null);
   const [productToDelete, setProductToDelete] = useState<Producto | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const existingBarcodes = useMemo(
+    () => new Set(productos.map((p) => p.codigo_barras)),
+    [productos]
+  );
+
+  const catalogPath = perfil?.slug ? `/catalogo/${perfil.slug}` : '/catalogo';
 
   const fetchInventory = useCallback(async () => {
     setLoading(true);
@@ -90,10 +107,10 @@ export function InventoryPage() {
   }, [onlyAvailable, productos, searchQuery, selectedCategory]);
 
   const handleCopyCatalogLink = async () => {
-    const url = `${window.location.origin}/catalogo`;
+    const url = `${window.location.origin}${catalogPath}`;
     try {
       await navigator.clipboard.writeText(url);
-      showToast('Enlace del catálogo copiado', 'success', url);
+      showToast('Enlace de tu catálogo copiado', 'success', url);
     } catch {
       window.prompt('Copia este enlace de tu catálogo público:', url);
     }
@@ -142,24 +159,47 @@ export function InventoryPage() {
     <div className="mx-auto max-w-lg px-4 pt-4 nav-bottom-spacer">
       {/* Encabezado y acciones */}
       <header className="mb-3.5 flex items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-extrabold tracking-tight text-slate-900">Inventario</h1>
+        <div className="min-w-0">
+          <h1 className="truncate text-xl font-extrabold tracking-tight text-slate-900">
+            Mi Inventario
+          </h1>
           <p className="text-xs font-medium text-slate-500">
-            {productos.length} {productos.length === 1 ? 'producto registrado' : 'productos registrados'}
+            {productos.length} {productos.length === 1 ? 'producto' : 'productos'} ·{' '}
+            {perfil?.nombre_tienda || 'Mi Tiendita'}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setProductToEdit(null);
-            setModalOpen(true);
-          }}
-          className="flex min-h-11 items-center gap-1.5 rounded-2xl bg-brand-500 px-4 text-sm font-extrabold text-white shadow-md shadow-brand-500/20 transition hover:bg-brand-600 active:scale-95"
-        >
-          <Plus className="h-4 w-4" />
-          Nuevo
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setGlobalBankOpen(true)}
+            title="Explorar Banco Global"
+            className="flex min-h-11 items-center gap-1.5 rounded-2xl border border-brand-200 bg-brand-50 px-3 text-xs font-extrabold text-brand-800 transition hover:bg-brand-100 active:scale-95"
+          >
+            <Globe className="h-4 w-4 text-brand-600" />
+            Banco
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setProductToEdit(null);
+              setGlobalTemplate(null);
+              setModalOpen(true);
+            }}
+            className="flex min-h-11 items-center gap-1 rounded-2xl bg-brand-500 px-3.5 text-xs font-extrabold text-white shadow-md shadow-brand-500/20 transition hover:bg-brand-600 active:scale-95"
+          >
+            <Plus className="h-4 w-4" />
+            Nuevo
+          </button>
+          <button
+            type="button"
+            onClick={() => setProfileOpen(true)}
+            aria-label="Mi tiendita y cuenta"
+            className="flex h-11 w-11 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-700 shadow-xs transition hover:bg-brand-50 hover:text-brand-700 active:scale-95"
+          >
+            <Store className="h-4.5 w-4.5" />
+          </button>
+        </div>
       </header>
 
       {/* Resumen superior rápido */}
@@ -191,7 +231,7 @@ export function InventoryPage() {
           Copiar enlace del catálogo
         </button>
         <Link
-          to="/catalogo"
+          to={catalogPath}
           className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-brand-500 px-3.5 text-xs font-extrabold text-white transition hover:bg-brand-600 active:scale-95"
         >
           <ExternalLink className="h-3.5 w-3.5" />
@@ -441,7 +481,9 @@ export function InventoryPage() {
         onClose={() => {
           setModalOpen(false);
           setProductToEdit(null);
+          setGlobalTemplate(null);
         }}
+        globalTemplate={globalTemplate}
         productToEdit={productToEdit}
         onSaved={(saved, isNew) => {
           setProductos((prev) =>
@@ -453,6 +495,19 @@ export function InventoryPage() {
           );
         }}
       />
+
+      <GlobalBankModal
+        open={globalBankOpen}
+        onClose={() => setGlobalBankOpen(false)}
+        existingBarcodes={existingBarcodes}
+        onSelectGlobal={(item) => {
+          setProductToEdit(null);
+          setGlobalTemplate(item);
+          setModalOpen(true);
+        }}
+      />
+
+      <StoreProfileModal open={profileOpen} onClose={() => setProfileOpen(false)} />
 
       <ConfirmDialog
         open={Boolean(productToDelete)}
