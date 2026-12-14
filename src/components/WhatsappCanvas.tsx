@@ -111,6 +111,11 @@ interface WhatsappCanvasProps {
   storeName: string;
 }
 
+function withCorsParam(url: string): string {
+  if (!url.startsWith('http')) return url;
+  return url.includes('?') ? `${url}&cors=1` : `${url}?cors=1`;
+}
+
 function ProductPhoto({ product, className }: { product: Producto; className?: string }) {
   if (!product.imagen_url) {
     return (
@@ -124,7 +129,7 @@ function ProductPhoto({ product, className }: { product: Producto; className?: s
 
   return (
     <img
-      src={product.imagen_url}
+      src={withCorsParam(product.imagen_url)}
       alt={product.nombre}
       crossOrigin="anonymous"
       decoding="sync"
@@ -308,7 +313,7 @@ export const WhatsappCanvas = forwardRef<HTMLDivElement, WhatsappCanvasProps>(
               }}
               className="flex flex-1 flex-col overflow-hidden p-[42px]"
             >
-              <div className="relative flex-1 overflow-hidden rounded-[38px] bg-slate-100">
+              <div className="relative min-h-0 flex-1 overflow-hidden rounded-[38px] bg-slate-100">
                 <ProductPhoto product={products[0]} className="h-full w-full" />
                 <div
                   style={{

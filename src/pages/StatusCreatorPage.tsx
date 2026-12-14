@@ -452,6 +452,7 @@ export function StatusCreatorPage() {
                       <img
                         src={product.imagen_url}
                         alt={product.nombre}
+                        crossOrigin="anonymous"
                         loading="lazy"
                         className="h-full w-full object-cover"
                       />

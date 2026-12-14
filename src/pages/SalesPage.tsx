@@ -293,6 +293,7 @@ export function SalesPage() {
                     <img
                       src={mov.producto.imagen_url}
                       alt={mov.producto.nombre}
+                      crossOrigin="anonymous"
                       loading="lazy"
                       className="h-full w-full object-cover"
                     />

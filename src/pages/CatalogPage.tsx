@@ -188,6 +188,7 @@ export function CatalogPage() {
                       <img
                         src={p.imagen_url}
                         alt={p.nombre}
+                        crossOrigin="anonymous"
                         loading="lazy"
                         className="h-full w-full object-cover"
                       />

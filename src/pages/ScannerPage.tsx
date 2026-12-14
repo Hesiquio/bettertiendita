@@ -271,6 +271,7 @@ export function ScannerPage() {
                 <img
                   src={lastProduct.imagen_url}
                   alt={lastProduct.nombre}
+                  crossOrigin="anonymous"
                   className="h-full w-full object-cover"
                 />
               ) : (
