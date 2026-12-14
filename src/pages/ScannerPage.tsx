@@ -1,12 +1,15 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import {
   ArrowDownToLine,
+  Camera,
+  CameraOff,
   Keyboard,
   Loader2,
   Minus,
   Package,
   Pencil,
   Plus,
+  ScanBarcode,
   ShoppingBag,
   Sparkles,
   Store,
@@ -47,6 +50,7 @@ export function ScannerPage() {
   const { perfil } = useAuth();
 
   const [mode, setMode] = useState<ScannerMode>('entrada');
+  const [cameraActive, setCameraActive] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [manualCode, setManualCode] = useState('');
 
@@ -264,14 +268,59 @@ export function ScannerPage() {
         </button>
       </div>
 
-      {/* Cámara Escáner */}
+      {/* Cámara Escáner (bajo demanda para ahorrar batería y permisos) */}
       <div className="relative">
-        <BarcodeScanner
-          onDetected={processBarcode}
-          paused={registerModalOpen || processing}
-          cooldownMs={2000}
-          accentMode={mode}
-        />
+        {cameraActive ? (
+          <div className="space-y-2">
+            <div className="relative">
+              <BarcodeScanner
+                onDetected={processBarcode}
+                paused={registerModalOpen || processing}
+                cooldownMs={2000}
+                accentMode={mode}
+              />
+
+              <button
+                type="button"
+                onClick={() => setCameraActive(false)}
+                className="absolute left-3 top-3 inline-flex min-h-10 items-center gap-1.5 rounded-2xl bg-slate-900/80 px-3 text-xs font-extrabold text-white shadow-lg backdrop-blur transition hover:bg-slate-900 active:scale-95"
+              >
+                <CameraOff className="h-4 w-4 text-red-300" />
+                Apagar cámara
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center rounded-3xl border border-slate-200/90 bg-white px-5 py-7 text-center shadow-sm">
+            <div
+              className={`mb-3 flex h-14 w-14 items-center justify-center rounded-2xl ${
+                mode === 'entrada'
+                  ? 'bg-brand-50 text-brand-600'
+                  : 'bg-red-50 text-coral-600'
+              }`}
+            >
+              <ScanBarcode className="h-7 w-7" />
+            </div>
+            <p className="text-sm font-extrabold text-slate-900">
+              Cámara apagada
+            </p>
+            <p className="mt-1 max-w-xs text-xs leading-relaxed text-slate-500">
+              Actívala solo cuando quieras escanear cajas o usa el campo de código manual abajo.
+            </p>
+            <button
+              type="button"
+              onClick={() => setCameraActive(true)}
+              className={`mt-4 inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl px-5 text-sm font-extrabold text-white shadow-md transition active:scale-[0.98] ${
+                mode === 'entrada'
+                  ? 'bg-brand-500 shadow-brand-500/25 hover:bg-brand-600'
+                  : 'bg-coral-500 shadow-coral-500/25 hover:bg-coral-600'
+              }`}
+            >
+              <Camera className="h-4.5 w-4.5" />
+              Activar escáner con cámara
+            </button>
+          </div>
+        )}
 
         {processing && (
           <div className="absolute inset-0 flex items-center justify-center rounded-3xl bg-slate-950/60 backdrop-blur-xs">
