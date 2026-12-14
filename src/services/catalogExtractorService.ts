@@ -1,3 +1,5 @@
+import { extractCatalogWithLocalOcr } from '../utils/betterwareOcrFallback';
+
 export interface ExtractedCatalogData {
   codigo_barras: string | null;
   nombre: string | null;
@@ -5,6 +7,11 @@ export interface ExtractedCatalogData {
   precio_oferta: number | null;
   categoria: string;
   descripcion: string | null;
+}
+
+export interface CatalogExtractionResult {
+  data: ExtractedCatalogData;
+  source: 'ai' | 'ocr';
 }
 
 function blobToDataUrl(blob: Blob): Promise<string> {
@@ -20,37 +27,31 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 }
 
 /**
- * Envía una foto o captura de página de catálogo al endpoint /api/extract-catalog
- * para autollenar código, nombre, precio catálogo, precio oferta, categoría y descripción.
+ * Extrae campos del catálogo usando primero la IA en /api/extract-catalog
+ * y, si no está configurada o sin conexión, ejecuta OCR gratuito en el navegador.
  */
 export async function extractCatalogProductFromBlob(
   blob: Blob
-): Promise<ExtractedCatalogData> {
-  const imageDataUrl = await blobToDataUrl(blob);
+): Promise<CatalogExtractionResult> {
+  try {
+    const imageDataUrl = await blobToDataUrl(blob);
+    const response = await fetch('/api/extract-catalog', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageDataUrl }),
+    });
 
-  const response = await fetch('/api/extract-catalog', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ imageDataUrl }),
-  });
-
-  const contentType = response.headers.get('content-type') ?? '';
-  if (!contentType.includes('application/json')) {
-    throw new Error(
-      'El lector de catálogo con IA solo está activo en el despliegue de Vercel (o con `vercel dev`).'
-    );
+    const contentType = response.headers.get('content-type') ?? '';
+    if (response.ok && contentType.includes('application/json')) {
+      const payload = (await response.json()) as { data?: ExtractedCatalogData };
+      if (payload.data) {
+        return { data: payload.data, source: 'ai' };
+      }
+    }
+  } catch {
+    // Continuar con fallback OCR local
   }
 
-  const payload = (await response.json()) as {
-    data?: ExtractedCatalogData;
-    error?: string;
-  };
-
-  if (!response.ok || !payload.data) {
-    throw new Error(
-      payload.error || 'No se pudieron detectar campos de esta imagen del catálogo.'
-    );
-  }
-
-  return payload.data;
+  const ocrData = await extractCatalogWithLocalOcr(blob);
+  return { data: ocrData, source: 'ocr' };
 }

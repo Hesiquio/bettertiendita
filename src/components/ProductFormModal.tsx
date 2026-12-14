@@ -158,7 +158,7 @@ export function ProductFormModal({
         URL.revokeObjectURL(forStorage.previewUrl);
       }
 
-      const extracted = await extractCatalogProductFromBlob(forAi.blob);
+      const { data: extracted, source } = await extractCatalogProductFromBlob(forAi.blob);
       let filledCount = 0;
 
       // Respetar el código si ya vino escaneado de la caja; si estaba vacío, autollenar
@@ -190,7 +190,10 @@ export function ProductFormModal({
       if (filledCount > 0) {
         setCatalogNotice({
           type: 'success',
-          text: `¡Listo! Se detectaron ${filledCount} campos del catálogo. Revisa los datos y guarda.`,
+          text:
+            source === 'ai'
+              ? `✨ ¡Listo! IA detectó ${filledCount} campos del catálogo. Revisa los datos y guarda.`
+              : `¡Listo! Se detectaron ${filledCount} campos desde la foto (lectura local). Revisa y completa si falta algún dato.`,
         });
       } else {
         setCatalogNotice({

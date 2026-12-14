@@ -78,9 +78,131 @@ function parseJsonFromModelText(rawText: string): Record<string, unknown> {
   return JSON.parse(jsonSlice) as Record<string, unknown>;
 }
 
+function normalizeExtracted(parsed: Record<string, unknown>): ExtractedCatalogProduct {
+  let precioCatalogo = sanitizeNumber(parsed.precio_catalogo);
+  let precioOferta = sanitizeNumber(parsed.precio_oferta);
+
+  if (precioCatalogo && precioOferta && precioOferta >= precioCatalogo) {
+    const high = Math.max(precioCatalogo, precioOferta);
+    const low = Math.min(precioCatalogo, precioOferta);
+    precioCatalogo = high;
+    precioOferta = low < high ? low : null;
+  } else if (!precioCatalogo && precioOferta) {
+    precioCatalogo = precioOferta;
+    precioOferta = null;
+  }
+
+  return {
+    codigo_barras:
+      typeof parsed.codigo_barras === 'string' && parsed.codigo_barras.trim()
+        ? parsed.codigo_barras.trim().replace(/\s+/g, '')
+        : typeof parsed.codigo_barras === 'number'
+          ? String(parsed.codigo_barras)
+          : null,
+    nombre:
+      typeof parsed.nombre === 'string' && parsed.nombre.trim()
+        ? parsed.nombre.trim().slice(0, 120)
+        : null,
+    precio_catalogo: precioCatalogo,
+    precio_oferta: precioOferta,
+    categoria: sanitizeCategory(parsed.categoria),
+    descripcion:
+      typeof parsed.descripcion === 'string' && parsed.descripcion.trim()
+        ? parsed.descripcion.trim().slice(0, 220)
+        : null,
+  };
+}
+
+async function callGeminiDirect(imageDataUrl: string, apiKey: string): Promise<string> {
+  const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!match) throw new Error('Formato de imagen inválido.');
+  const [, mimeType, base64Data] = match;
+
+  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: 'Extrae los datos del producto principal de esta página de catálogo en JSON.',
+            },
+            { inlineData: { mimeType, data: base64Data } },
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Gemini API ${res.status}: ${errText.slice(0, 200)}`);
+  }
+
+  const json = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!text) throw new Error('Gemini API no devolvió contenido.');
+  return text;
+}
+
+async function callVercelAiGateway(imageDataUrl: string, token: string): Promise<string> {
+  const model = process.env.AI_GATEWAY_MODEL || 'google/gemini-2.5-flash';
+  const res = await fetch('https://ai-gateway.vercel.sh/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.1,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: SYSTEM_PROMPT },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: 'Extrae los datos del producto principal de esta página de catálogo en JSON.',
+            },
+            { type: 'image_url', image_url: { url: imageDataUrl } },
+          ],
+        },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`AI Gateway ${res.status}: ${errText.slice(0, 200)}`);
+  }
+
+  const json = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const text = json.choices?.[0]?.message?.content;
+  if (!text) throw new Error('AI Gateway no devolvió contenido.');
+  return text;
+}
+
 export async function POST(request: Request): Promise<Response> {
   const startedAt = performance.now();
-  let outcome: 'success' | 'bad_request' | 'auth_error' | 'upstream_error' = 'upstream_error';
+  let outcome: 'success' | 'bad_request' | 'fallback_ocr' | 'error' = 'error';
 
   try {
     const body = (await request.json().catch(() => null)) as {
@@ -100,125 +222,50 @@ export async function POST(request: Request): Promise<Response> {
       );
     }
 
-    const token =
+    const geminiApiKey = process.env.GEMINI_API_KEY;
+    const gatewayToken =
       process.env.AI_GATEWAY_API_KEY ||
       request.headers.get('x-vercel-oidc-token') ||
       process.env.VERCEL_OIDC_TOKEN;
 
-    if (!token) {
-      outcome = 'auth_error';
+    let rawContent: string | null = null;
+
+    if (geminiApiKey) {
+      try {
+        rawContent = await callGeminiDirect(imageDataUrl, geminiApiKey);
+      } catch (err) {
+        console.warn('[extract-catalog] Gemini direct failed:', err);
+      }
+    }
+
+    if (!rawContent && gatewayToken) {
+      try {
+        rawContent = await callVercelAiGateway(imageDataUrl, gatewayToken);
+      } catch (err) {
+        console.warn('[extract-catalog] AI Gateway unavailable:', err);
+      }
+    }
+
+    if (!rawContent) {
+      outcome = 'fallback_ocr';
       return Response.json(
         {
-          error:
-            'El lector inteligente de catálogos requiere ejecutarse en Vercel (OIDC) o configurar AI_GATEWAY_API_KEY.',
+          fallback: true,
+          error: 'IA remota no activa aún; usando lector OCR local en el navegador.',
         },
         { status: 503 }
       );
     }
 
-    const model = process.env.AI_GATEWAY_MODEL || 'google/gemini-2.5-flash';
-
-    const gatewayRes = await fetch('https://ai-gateway.vercel.sh/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.1,
-        response_format: { type: 'json_object' },
-        messages: [
-          {
-            role: 'system',
-            content: SYSTEM_PROMPT,
-          },
-          {
-            role: 'user',
-            content: [
-              {
-                type: 'text',
-                text: 'Extrae los datos del producto principal de esta página de catálogo en JSON.',
-              },
-              {
-                type: 'image_url',
-                image_url: { url: imageDataUrl },
-              },
-            ],
-          },
-        ],
-      }),
-    });
-
-    if (!gatewayRes.ok) {
-      const errText = await gatewayRes.text().catch(() => '');
-      console.error('[extract-catalog] AI Gateway error:', gatewayRes.status, errText.slice(0, 300));
-      outcome = gatewayRes.status === 401 || gatewayRes.status === 403 ? 'auth_error' : 'upstream_error';
-      return Response.json(
-        {
-          error:
-            gatewayRes.status === 402
-              ? 'Sin créditos disponibles en Vercel AI Gateway para analizar esta foto.'
-              : 'No se pudo analizar la foto del catálogo en este momento. Puedes llenar los campos manualmente.',
-        },
-        { status: 502 }
-      );
-    }
-
-    const gatewayJson = (await gatewayRes.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-
-    const rawContent = gatewayJson.choices?.[0]?.message?.content;
-    if (!rawContent) {
-      return Response.json(
-        { error: 'La IA no devolvió datos legibles para esta imagen.' },
-        { status: 502 }
-      );
-    }
-
     const parsed = parseJsonFromModelText(rawContent);
-
-    let precioCatalogo = sanitizeNumber(parsed.precio_catalogo);
-    let precioOferta = sanitizeNumber(parsed.precio_oferta);
-
-    // Asegurar consistencia si la oferta quedó mayor o igual al precio de catálogo
-    if (precioCatalogo && precioOferta && precioOferta >= precioCatalogo) {
-      const high = Math.max(precioCatalogo, precioOferta);
-      const low = Math.min(precioCatalogo, precioOferta);
-      precioCatalogo = high;
-      precioOferta = low < high ? low : null;
-    } else if (!precioCatalogo && precioOferta) {
-      precioCatalogo = precioOferta;
-      precioOferta = null;
-    }
-
-    const result: ExtractedCatalogProduct = {
-      codigo_barras:
-        typeof parsed.codigo_barras === 'string' && parsed.codigo_barras.trim()
-          ? parsed.codigo_barras.trim().replace(/\s+/g, '')
-          : typeof parsed.codigo_barras === 'number'
-            ? String(parsed.codigo_barras)
-            : null,
-      nombre:
-        typeof parsed.nombre === 'string' && parsed.nombre.trim()
-          ? parsed.nombre.trim().slice(0, 120)
-          : null,
-      precio_catalogo: precioCatalogo,
-      precio_oferta: precioOferta,
-      categoria: sanitizeCategory(parsed.categoria),
-      descripcion:
-        typeof parsed.descripcion === 'string' && parsed.descripcion.trim()
-          ? parsed.descripcion.trim().slice(0, 220)
-          : null,
-    };
+    const result = normalizeExtracted(parsed);
 
     outcome = 'success';
-    return Response.json({ data: result }, { status: 200 });
+    return Response.json({ data: result, source: 'ai' }, { status: 200 });
   } catch (err) {
     console.error('[extract-catalog] Unexpected error:', err);
     return Response.json(
-      { error: 'Ocurrió un error al procesar la imagen del catálogo.' },
+      { fallback: true, error: 'Error al analizar con IA remota.' },
       { status: 500 }
     );
   } finally {
