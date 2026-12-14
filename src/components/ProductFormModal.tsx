@@ -5,14 +5,20 @@ import {
   CheckCircle2,
   Globe,
   ImagePlus,
+  Link2,
   Loader2,
   PackageCheck,
+  Search,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import { ModalDialog } from './ModalDialog';
 import { CATEGORIAS, type Producto, type ProductoGlobal } from '../types/database';
 import { compressImage } from '../utils/imageCompressor';
+import {
+  lookupBetterwareProduct,
+  type BetterwareWebProduct,
+} from '../services/betterwareLookupService';
 import { extractCatalogProductFromBlob } from '../services/catalogExtractorService';
 import {
   actualizarProducto,
@@ -25,6 +31,7 @@ interface ProductFormModalProps {
   onClose: () => void;
   initialBarcode?: string;
   globalTemplate?: ProductoGlobal | null;
+  betterwareTemplate?: BetterwareWebProduct | null;
   productToEdit?: Producto | null;
   onSaved: (producto: Producto, isNew: boolean) => void;
 }
@@ -34,6 +41,7 @@ export function ProductFormModal({
   onClose,
   initialBarcode = '',
   globalTemplate = null,
+  betterwareTemplate = null,
   productToEdit = null,
   onSaved,
 }: ProductFormModalProps) {
@@ -56,6 +64,9 @@ export function ProductFormModal({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [pendingBlob, setPendingBlob] = useState<Blob | null>(null);
   const [existingImageUrl, setExistingImageUrl] = useState<string | null>(null);
+  const [officialImages, setOfficialImages] = useState<string[]>([]);
+  const [betterwareQuery, setBetterwareQuery] = useState('');
+  const [searchingBetterware, setSearchingBetterware] = useState(false);
   const [compressing, setCompressing] = useState(false);
   const [analyzingCatalog, setAnalyzingCatalog] = useState(false);
   const [catalogNotice, setCatalogNotice] = useState<{
@@ -65,11 +76,35 @@ export function ProductFormModal({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const applyBetterwareProduct = (bw: BetterwareWebProduct, keepExistingBarcode = false) => {
+    if ((!keepExistingBarcode || !codigoBarras.trim()) && bw.codigo_barras) {
+      setCodigoBarras(bw.codigo_barras);
+    }
+    if (bw.nombre) setNombre(bw.nombre);
+    if (bw.descripcion) setDescripcion(bw.descripcion);
+    if (bw.precio_catalogo > 0) setPrecioCatalogo(String(bw.precio_catalogo));
+    if (bw.precio_oferta !== null) setPrecioOferta(String(bw.precio_oferta));
+    if (bw.categoria && CATEGORIAS.includes(bw.categoria as (typeof CATEGORIAS)[number])) {
+      setCategoria(bw.categoria);
+    }
+    if (bw.imagen_url) {
+      if (previewUrl && previewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(previewUrl);
+      }
+      setPendingBlob(null);
+      setExistingImageUrl(bw.imagen_url);
+      setPreviewUrl(bw.imagen_url);
+    }
+    setOfficialImages(bw.imagenes ?? []);
+  };
+
   useEffect(() => {
     if (!open) return;
     setFormError(null);
     setCatalogNotice(null);
     setPendingBlob(null);
+    setBetterwareQuery('');
+    setOfficialImages([]);
 
     if (productToEdit) {
       setCodigoBarras(productToEdit.codigo_barras);
@@ -99,6 +134,26 @@ export function ProductFormModal({
       setActivo(true);
       setExistingImageUrl(globalTemplate.imagen_url);
       setPreviewUrl(globalTemplate.imagen_url);
+    } else if (betterwareTemplate) {
+      setCodigoBarras(initialBarcode || betterwareTemplate.codigo_barras || '');
+      setNombre(betterwareTemplate.nombre);
+      setDescripcion(betterwareTemplate.descripcion ?? '');
+      setPrecioCatalogo(
+        betterwareTemplate.precio_catalogo > 0 ? String(betterwareTemplate.precio_catalogo) : ''
+      );
+      setPrecioOferta(
+        betterwareTemplate.precio_oferta !== null ? String(betterwareTemplate.precio_oferta) : ''
+      );
+      setStock('1');
+      setCategoria(betterwareTemplate.categoria || 'General');
+      setActivo(true);
+      setExistingImageUrl(betterwareTemplate.imagen_url);
+      setPreviewUrl(betterwareTemplate.imagen_url);
+      setOfficialImages(betterwareTemplate.imagenes ?? []);
+      setCatalogNotice({
+        type: 'success',
+        text: '¡Ficha importada desde betterware.com.mx! Foto HD oficial lista (0 KB en Storage).',
+      });
     } else {
       setCodigoBarras(initialBarcode);
       setNombre('');
@@ -111,7 +166,7 @@ export function ProductFormModal({
       setExistingImageUrl(null);
       setPreviewUrl(null);
     }
-  }, [open, initialBarcode, globalTemplate, productToEdit]);
+  }, [open, initialBarcode, globalTemplate, betterwareTemplate, productToEdit]);
 
   // Limpiar URL temporal de vista previa al desmontar o cambiar
   useEffect(() => {
@@ -232,6 +287,32 @@ export function ProductFormModal({
     }
   };
 
+  const handleBetterwareSearch = async () => {
+    const q = betterwareQuery.trim();
+    if (!q || searchingBetterware) return;
+    setFormError(null);
+    setCatalogNotice(null);
+    setSearchingBetterware(true);
+    try {
+      const found = await lookupBetterwareProduct(q);
+      applyBetterwareProduct(found, Boolean(initialBarcode));
+      setCatalogNotice({
+        type: 'success',
+        text: `¡Listo! Importamos "${found.nombre}" directo de betterware.com.mx con foto oficial HD.`,
+      });
+    } catch (err) {
+      setCatalogNotice({
+        type: 'warning',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se encontró ese producto en betterware.com.mx.',
+      });
+    } finally {
+      setSearchingBetterware(false);
+    }
+  };
+
   const handleRemoveImage = () => {
     if (previewUrl && previewUrl.startsWith('blob:')) {
       URL.revokeObjectURL(previewUrl);
@@ -315,7 +396,7 @@ export function ProductFormModal({
     }
   };
 
-  const isBusy = saving || compressing || analyzingCatalog;
+  const isBusy = saving || compressing || analyzingCatalog || searchingBetterware;
 
   return (
     <ModalDialog
@@ -349,84 +430,132 @@ export function ProductFormModal({
           </div>
         )}
 
-        {/* Autollenado mágico desde foto o captura del catálogo */}
-        <div className="rounded-3xl border border-brand-200 bg-gradient-to-br from-brand-50 via-white to-teal-50/70 p-3.5 shadow-xs">
-          <div className="flex items-start gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-brand-500 text-white shadow-sm">
-              <Sparkles className="h-4.5 w-4.5" />
+        {/* Importar directo desde betterware.com.mx (link, código o nombre) */}
+        <div className="rounded-3xl border border-brand-200 bg-gradient-to-br from-brand-50 via-white to-teal-50/70 p-3.5 shadow-xs space-y-3">
+          <div>
+            <div className="flex items-start gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-brand-500 text-white shadow-sm">
+                <Link2 className="h-4.5 w-4.5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-extrabold text-slate-900">
+                  Importar de betterware.com.mx
+                </p>
+                <p className="text-xs leading-snug text-slate-600">
+                  Pega el link del producto o escribe su código/nombre (ej. <span className="font-mono font-bold">22463</span>) para traer foto HD, precio y descripción en 1 segundo.
+                </p>
+              </div>
             </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-extrabold text-slate-900">
-                Autollenar desde el catálogo
-              </p>
-              <p className="text-xs leading-snug text-slate-600">
-                Toma foto o sube captura de la página del catálogo para llenar nombre, precios, código y detalles.
-              </p>
+
+            <div className="mt-2.5 flex gap-2">
+              <label htmlFor={`${idPrefix}-bw-query`} className="visually-hidden">
+                Enlace de Betterware o código de producto
+              </label>
+              <input
+                id={`${idPrefix}-bw-query`}
+                type="text"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={betterwareQuery}
+                onChange={(e) => setBetterwareQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    handleBetterwareSearch();
+                  }
+                }}
+                placeholder="Pega link de Betterware o código 22463..."
+                className="min-h-11 flex-1 rounded-2xl border border-brand-200 bg-white px-3.5 text-xs font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-brand-500"
+              />
+              <button
+                type="button"
+                disabled={isBusy || !betterwareQuery.trim()}
+                onClick={handleBetterwareSearch}
+                className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-2xl bg-brand-600 px-3.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-brand-700 active:scale-95 disabled:opacity-45"
+              >
+                {searchingBetterware ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Search className="h-4 w-4" />
+                )}
+                Traer
+              </button>
             </div>
           </div>
 
-          <input
-            ref={catalogCameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            onChange={handleCatalogImagePicked}
-            className="visually-hidden"
-            id={`${idPrefix}-catalog-camera`}
-          />
-          <input
-            ref={catalogGalleryInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleCatalogImagePicked}
-            className="visually-hidden"
-            id={`${idPrefix}-catalog-gallery`}
-          />
+          {/* Alternativa: foto o captura del catálogo impreso/PDF */}
+          <div className="border-t border-brand-200/60 pt-2.5">
+            <p className="mb-2 flex items-center gap-1.5 text-[11px] font-bold text-slate-500">
+              <Sparkles className="h-3.5 w-3.5 text-brand-600" />
+              ¿No está en la web? Autollena desde foto o captura del catálogo:
+            </p>
 
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => catalogCameraInputRef.current?.click()}
-              className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl bg-slate-900 px-3 text-xs font-extrabold text-white shadow-xs transition hover:bg-slate-800 active:scale-[0.98] disabled:opacity-50"
-            >
-              {analyzingCatalog ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <BookOpen className="h-4 w-4 text-teal-300" />
-              )}
-              Foto al catálogo
-            </button>
+            <input
+              ref={catalogCameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handleCatalogImagePicked}
+              className="visually-hidden"
+              id={`${idPrefix}-catalog-camera`}
+            />
+            <input
+              ref={catalogGalleryInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleCatalogImagePicked}
+              className="visually-hidden"
+              id={`${idPrefix}-catalog-gallery`}
+            />
 
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => catalogGalleryInputRef.current?.click()}
-              className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl border border-brand-300 bg-white px-3 text-xs font-extrabold text-brand-800 shadow-xs transition hover:bg-brand-50 active:scale-[0.98] disabled:opacity-50"
-            >
-              {analyzingCatalog ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <ImagePlus className="h-4 w-4 text-brand-600" />
-              )}
-              Subir captura
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => catalogCameraInputRef.current?.click()}
+                className="flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 text-xs font-extrabold text-white shadow-xs transition hover:bg-slate-800 active:scale-[0.98] disabled:opacity-50"
+              >
+                {analyzingCatalog ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <BookOpen className="h-3.5 w-3.5 text-teal-300" />
+                )}
+                Foto al catálogo
+              </button>
+
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => catalogGalleryInputRef.current?.click()}
+                className="flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-brand-300 bg-white px-3 text-xs font-extrabold text-brand-800 shadow-xs transition hover:bg-brand-50 active:scale-[0.98] disabled:opacity-50"
+              >
+                {analyzingCatalog ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <ImagePlus className="h-3.5 w-3.5 text-brand-600" />
+                )}
+                Subir captura
+              </button>
+            </div>
           </div>
 
-          {analyzingCatalog && (
+          {(analyzingCatalog || searchingBetterware) && (
             <div
               role="status"
-              className="mt-2.5 flex items-center gap-2 rounded-2xl bg-brand-100/70 px-3 py-2 text-xs font-bold text-brand-900"
+              className="flex items-center gap-2 rounded-2xl bg-brand-100/70 px-3 py-2 text-xs font-bold text-brand-900"
             >
               <Loader2 className="h-4 w-4 animate-spin text-brand-600" />
-              Leyendo nombre, precios, código y medidas del catálogo...
+              {searchingBetterware
+                ? 'Consultando ficha oficial en betterware.com.mx...'
+                : 'Leyendo nombre, precios, código y medidas del catálogo...'}
             </div>
           )}
 
-          {catalogNotice && !analyzingCatalog && (
+          {catalogNotice && !analyzingCatalog && !searchingBetterware && (
             <div
               role="status"
-              className={`mt-2.5 flex items-start gap-2 rounded-2xl px-3 py-2 text-xs font-semibold ${
+              className={`flex items-start gap-2 rounded-2xl px-3 py-2 text-xs font-semibold ${
                 catalogNotice.type === 'success'
                   ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'
                   : 'bg-amber-50 text-amber-900 ring-1 ring-amber-200'
@@ -511,6 +640,48 @@ export function ProductFormModal({
               </button>
             </div>
           </div>
+
+          {/* Selector de fotos HD oficiales cuando viene de Betterware.com.mx */}
+          {officialImages.length > 1 && (
+            <div className="mt-2.5">
+              <p className="mb-1.5 text-[11px] font-bold text-slate-500">
+                Fotos oficiales de Betterware (toca para elegir):
+              </p>
+              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                {officialImages.map((imgUrl, idx) => {
+                  const selected = previewUrl === imgUrl;
+                  return (
+                    <button
+                      key={imgUrl}
+                      type="button"
+                      onClick={() => {
+                        if (previewUrl && previewUrl.startsWith('blob:')) {
+                          URL.revokeObjectURL(previewUrl);
+                        }
+                        setPendingBlob(null);
+                        setExistingImageUrl(imgUrl);
+                        setPreviewUrl(imgUrl);
+                      }}
+                      aria-label={`Elegir foto oficial ${idx + 1}`}
+                      aria-pressed={selected}
+                      className={`h-14 w-14 shrink-0 overflow-hidden rounded-xl border-2 transition ${
+                        selected
+                          ? 'border-brand-500 ring-2 ring-brand-200'
+                          : 'border-slate-200 opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      <img
+                        src={imgUrl}
+                        alt={`Foto oficial ${idx + 1}`}
+                        crossOrigin="anonymous"
+                        className="h-full w-full object-cover"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Código de barras / código Betterware */}

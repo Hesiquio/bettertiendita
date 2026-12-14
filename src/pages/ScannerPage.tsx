@@ -23,6 +23,10 @@ import {
   registrarMovimientoStock,
 } from '../services/inventoryService';
 import {
+  lookupBetterwareProduct,
+  type BetterwareWebProduct,
+} from '../services/betterwareLookupService';
+import {
   getPrecioEfectivo,
   tieneOferta,
   type Producto,
@@ -53,6 +57,7 @@ export function ScannerPage() {
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [pendingBarcode, setPendingBarcode] = useState('');
   const [globalMatch, setGlobalMatch] = useState<ProductoGlobal | null>(null);
+  const [betterwareMatch, setBetterwareMatch] = useState<BetterwareWebProduct | null>(null);
   const [editingProduct, setEditingProduct] = useState<Producto | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
 
@@ -66,18 +71,31 @@ export function ScannerPage() {
         const producto = await buscarPorCodigoBarras(code);
 
         if (!producto) {
-          // Buscar en el Banco Global antes de pedir llenar todo desde cero
+          // 1) Buscar en el Banco Global compartido
           const globalFound = await buscarEnBancoGlobal(code).catch(() => null);
+          // 2) Si tampoco está en el Banco Global, intentar buscarlo directo en betterware.com.mx
+          const bwFound = !globalFound
+            ? await lookupBetterwareProduct(code).catch(() => null)
+            : null;
+
           playNuevoCodigoFeedback();
           setPendingBarcode(code);
           setGlobalMatch(globalFound);
+          setBetterwareMatch(bwFound);
           setEditingProduct(null);
           setRegisterModalOpen(true);
+
           if (globalFound) {
             showToast(
               `Encontrado en Banco Global: ${globalFound.nombre}`,
               'info',
               'Revisa tus precios y stock y presiona Guardar.'
+            );
+          } else if (bwFound) {
+            showToast(
+              `Encontrado en Betterware.com.mx: ${bwFound.nombre}`,
+              'success',
+              'Foto HD y ficha listas. Revisa el precio de oferta y guarda.'
             );
           }
           return;
@@ -191,6 +209,7 @@ export function ScannerPage() {
             onClick={() => {
               setPendingBarcode('');
               setGlobalMatch(null);
+              setBetterwareMatch(null);
               setEditingProduct(null);
               setRegisterModalOpen(true);
             }}
@@ -409,10 +428,12 @@ export function ScannerPage() {
           setRegisterModalOpen(false);
           setEditingProduct(null);
           setGlobalMatch(null);
+          setBetterwareMatch(null);
           setPendingBarcode('');
         }}
         initialBarcode={pendingBarcode}
         globalTemplate={globalMatch}
+        betterwareTemplate={betterwareMatch}
         productToEdit={editingProduct}
         onSaved={(saved, isNew) => {
           setLastProduct(saved);

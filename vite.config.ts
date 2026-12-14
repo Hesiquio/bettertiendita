@@ -48,7 +48,7 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         runtimeCaching: [
           {
-            urlPattern: /^https:\/\/.*\.supabase\.co\/storage\/v1\/object\/public\/.*/i,
+            urlPattern: /^https:\/\/(.*\.supabase\.co\/storage\/v1\/object\/public\/|cdn\.shopify\.com\/).*/i,
             handler: 'CacheFirst',
             options: {
               cacheName: 'supabase-product-images-v2',
