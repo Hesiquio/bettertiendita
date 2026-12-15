@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   CheckCircle2,
+  Maximize2,
   MessageCircle,
+  Minimize2,
   Package,
   RefreshCw,
   Search,
   Sparkles,
   Store,
   X,
+  ZoomIn,
 } from 'lucide-react';
+import { ModalDialog } from '../components/ModalDialog';
 import { CatalogGridSkeleton } from '../components/Skeletons';
 import { useAuth } from '../contexts/AuthContext';
 import { STORE_NAME } from '../lib/supabase';
@@ -26,9 +30,27 @@ import { buildWhatsappProductUrl, formatCurrency } from '../utils/format';
 
 export function CatalogPage() {
   const { slug: routeSlug } = useParams<{ slug?: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { perfil: authPerfil } = useAuth();
 
   const activeSlug = routeSlug || authPerfil?.slug || '';
+
+  // Parámetros para catálogo por categoría o selección personalizada
+  const paramCategory = searchParams.get('categoria')?.trim() || '';
+  const paramItemsRaw = searchParams.get('items')?.trim() || '';
+  const paramTitle = searchParams.get('titulo')?.trim() || '';
+  const lockMode = searchParams.get('solo') === '1';
+
+  const customItemCodes = useMemo(() => {
+    if (!paramItemsRaw) return [];
+    return paramItemsRaw
+      .split(',')
+      .map((c) => c.trim())
+      .filter(Boolean);
+  }, [paramItemsRaw]);
+
+  const isCustomSelection = customItemCodes.length > 0;
+  const isLockedCategory = !isCustomSelection && Boolean(paramCategory) && lockMode;
 
   const [storePerfil, setStorePerfil] = useState<PerfilTienda | null>(null);
   const [productos, setProductos] = useState<Producto[]>([]);
@@ -37,7 +59,19 @@ export function CatalogPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('Todas');
+  const [selectedCategory, setSelectedCategory] = useState<string>(paramCategory || 'Todas');
+
+  // Lightbox / detalle de producto al tocar imagen o título
+  const [activeProduct, setActiveProduct] = useState<Producto | null>(null);
+  const [zoomedImage, setZoomedImage] = useState(false);
+
+  useEffect(() => {
+    setSelectedCategory(paramCategory || 'Todas');
+  }, [paramCategory]);
+
+  useEffect(() => {
+    setZoomedImage(false);
+  }, [activeProduct]);
 
   const fetchCatalog = useCallback(async () => {
     if (!activeSlug) {
@@ -68,15 +102,40 @@ export function CatalogPage() {
     fetchCatalog();
   }, [fetchCatalog]);
 
+  // Base de productos visibles según si es catálogo completo, categoría fija o selección personalizada
+  const scopedProducts = useMemo(() => {
+    if (isCustomSelection) {
+      const byCode = new Map(productos.map((p) => [p.codigo_barras, p]));
+      const ordered: Producto[] = [];
+      for (const code of customItemCodes) {
+        const match = byCode.get(code);
+        if (match) ordered.push(match);
+      }
+      return ordered;
+    }
+    if (isLockedCategory) {
+      return productos.filter(
+        (p) => p.categoria.toLowerCase() === paramCategory.toLowerCase()
+      );
+    }
+    return productos;
+  }, [customItemCodes, isCustomSelection, isLockedCategory, paramCategory, productos]);
+
   const availableCategories = useMemo(() => {
-    const present = new Set(productos.map((p) => p.categoria));
+    const present = new Set(scopedProducts.map((p) => p.categoria));
     return ['Todas', ...CATEGORIAS.filter((c) => present.has(c))];
-  }, [productos]);
+  }, [scopedProducts]);
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return productos.filter((p) => {
-      if (selectedCategory !== 'Todas' && p.categoria !== selectedCategory) return false;
+    return scopedProducts.filter((p) => {
+      if (
+        !isLockedCategory &&
+        selectedCategory !== 'Todas' &&
+        p.categoria.toLowerCase() !== selectedCategory.toLowerCase()
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         p.nombre.toLowerCase().includes(q) ||
@@ -84,7 +143,13 @@ export function CatalogPage() {
         p.categoria.toLowerCase().includes(q)
       );
     });
-  }, [productos, searchQuery, selectedCategory]);
+  }, [isLockedCategory, scopedProducts, searchQuery, selectedCategory]);
+
+  const clearUrlFilters = () => {
+    setSearchParams({});
+    setSelectedCategory('Todas');
+    setSearchQuery('');
+  };
 
   if (!activeSlug) {
     return (
@@ -110,6 +175,12 @@ export function CatalogPage() {
     );
   }
 
+  const headerBadgeText = isCustomSelection
+    ? paramTitle || 'Selección especial para ti'
+    : paramCategory
+      ? `${paramCategory} · Entrega inmediata`
+      : 'Entrega inmediata';
+
   return (
     <div className="min-h-dvh bg-[#F4F8F8] pb-12">
       {/* Encabezado limpio para clientas */}
@@ -117,67 +188,85 @@ export function CatalogPage() {
         <div className="mx-auto max-w-3xl">
           <div className="inline-flex items-center gap-1.5 rounded-full bg-white/20 px-3 py-1 text-xs font-extrabold uppercase tracking-wider backdrop-blur">
             <Sparkles className="h-3.5 w-3.5 text-amber-200" />
-            Entrega inmediata
+            {headerBadgeText}
           </div>
           <h1 className="mt-2.5 text-2xl font-extrabold tracking-tight sm:text-3xl">
             {storePerfil?.nombre_tienda || STORE_NAME}
           </h1>
           <p className="mt-1 text-sm text-teal-50/90">
-            Catálogo disponible hoy. Toca el botón de WhatsApp en cualquier producto para apartarlo.
+            Toca cualquier foto para verla en grande y presiona WhatsApp para apartar tu producto.
           </p>
         </div>
       </header>
 
       <main className="mx-auto -mt-3 max-w-3xl px-4">
-        {/* Buscador y categorías */}
-        <search className="mb-4 space-y-2.5 rounded-3xl bg-white p-3 shadow-md shadow-slate-900/5 ring-1 ring-slate-200/70">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <label htmlFor="catalog-search" className="visually-hidden">
-              Buscar productos disponibles
-            </label>
-            <input
-              id="catalog-search"
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar producto de cocina, hogar, baño..."
-              className="min-h-12 w-full rounded-2xl border border-slate-200 bg-slate-50 pl-10 pr-10 text-sm font-medium text-slate-900 focus:border-brand-500 focus:bg-white"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Limpiar búsqueda"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-slate-400 hover:text-slate-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-
-          {availableCategories.length > 2 && (
-            <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
-              {availableCategories.map((cat) => {
-                const active = selectedCategory === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setSelectedCategory(cat)}
-                    className={`min-h-9 shrink-0 rounded-full px-3.5 text-xs font-bold transition ${
-                      active
-                        ? 'bg-brand-500 text-white shadow-xs'
-                        : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                );
-              })}
+        {/* Buscador y categorías (oculto si es una selección pequeña fija de pocos productos) */}
+        {(!isCustomSelection || scopedProducts.length > 4) && (
+          <search className="mb-4 space-y-2.5 rounded-3xl bg-white p-3 shadow-md shadow-slate-900/5 ring-1 ring-slate-200/70">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <label htmlFor="catalog-search" className="visually-hidden">
+                Buscar productos disponibles
+              </label>
+              <input
+                id="catalog-search"
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar producto de cocina, hogar, baño..."
+                className="min-h-12 w-full rounded-2xl border border-slate-200 bg-slate-50 pl-10 pr-10 text-sm font-medium text-slate-900 focus:border-brand-500 focus:bg-white"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Limpiar búsqueda"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
-          )}
-        </search>
+
+            {!isLockedCategory && availableCategories.length > 2 && (
+              <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
+                {availableCategories.map((cat) => {
+                  const active = selectedCategory.toLowerCase() === cat.toLowerCase();
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat)}
+                      className={`min-h-9 shrink-0 rounded-full px-3.5 text-xs font-bold transition ${
+                        active
+                          ? 'bg-brand-500 text-white shadow-xs'
+                          : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </search>
+        )}
+
+        {/* Aviso de selección filtrada con botón para ver todo si no está bloqueado */}
+        {(isCustomSelection || Boolean(paramCategory)) && !lockMode && !loading && (
+          <div className="mb-3.5 flex items-center justify-between gap-2 rounded-2xl border border-brand-200 bg-white px-4 py-2.5 text-xs shadow-xs">
+            <span className="font-bold text-slate-700">
+              Mostrando {isCustomSelection ? 'selección personalizada' : `categoría ${paramCategory}`}
+            </span>
+            <button
+              type="button"
+              onClick={clearUrlFilters}
+              className="shrink-0 font-extrabold text-brand-700 hover:underline"
+            >
+              Ver todo el catálogo
+            </button>
+          </div>
+        )}
 
         {error && (
           <div
@@ -218,15 +307,24 @@ export function CatalogPage() {
           <div className="rounded-3xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
             <Package className="mx-auto mb-3 h-12 w-12 text-brand-400" />
             <p className="text-base font-extrabold text-slate-800">
-              {productos.length === 0
-                ? 'Pronto tendremos más productos disponibles'
+              {scopedProducts.length === 0
+                ? 'Por ahora no hay productos disponibles en esta selección'
                 : 'No encontramos productos con esa búsqueda'}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              {productos.length === 0
-                ? 'Vuelve más tarde o pregúntanos por WhatsApp.'
+              {scopedProducts.length === 0
+                ? 'Consulta con tu distribuidora por WhatsApp o vuelve más tarde.'
                 : 'Intenta con otro nombre o categoría.'}
             </p>
+            {(isCustomSelection || Boolean(paramCategory)) && !lockMode && (
+              <button
+                type="button"
+                onClick={clearUrlFilters}
+                className="mt-4 inline-flex min-h-11 items-center justify-center rounded-2xl bg-brand-500 px-5 text-xs font-extrabold text-white shadow hover:bg-brand-600"
+              >
+                Ver catálogo completo
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -244,14 +342,20 @@ export function CatalogPage() {
                   key={p.id}
                   className="flex flex-col overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm transition hover:shadow-md"
                 >
-                  <div className="relative aspect-square w-full overflow-hidden bg-slate-100">
+                  {/* Botón sobre la foto para abrir Lightbox grande */}
+                  <button
+                    type="button"
+                    onClick={() => setActiveProduct(p)}
+                    aria-label={`Ver foto grande y detalles de ${p.nombre}`}
+                    className="group relative aspect-square w-full overflow-hidden bg-slate-100 text-left"
+                  >
                     {p.imagen_url ? (
                       <img
                         src={p.imagen_url}
                         alt={p.nombre}
                         crossOrigin="anonymous"
                         loading="lazy"
-                        className="h-full w-full object-cover"
+                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                       />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center text-slate-300">
@@ -269,15 +373,27 @@ export function CatalogPage() {
                         OFERTA
                       </span>
                     )}
-                  </div>
+
+                    {p.imagen_url && (
+                      <span className="absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-full bg-slate-900/65 text-white shadow backdrop-blur transition group-hover:bg-brand-600">
+                        <ZoomIn className="h-4 w-4" />
+                      </span>
+                    )}
+                  </button>
 
                   <div className="flex flex-1 flex-col p-3">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-brand-600">
                       {p.categoria}
                     </span>
-                    <h2 className="mt-0.5 line-clamp-2 text-sm font-extrabold leading-snug text-slate-900">
-                      {p.nombre}
-                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setActiveProduct(p)}
+                      className="mt-0.5 text-left"
+                    >
+                      <h2 className="line-clamp-2 text-sm font-extrabold leading-snug text-slate-900 hover:text-brand-700">
+                        {p.nombre}
+                      </h2>
+                    </button>
                     {p.descripcion && (
                       <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-500">
                         {p.descripcion}
@@ -317,6 +433,120 @@ export function CatalogPage() {
           </div>
         )}
       </main>
+
+      {/* Lightbox / Modal de detalle ampliado para clientas */}
+      <ModalDialog
+        open={Boolean(activeProduct)}
+        onClose={() => setActiveProduct(null)}
+        title={activeProduct?.nombre ?? ''}
+        subtitle={activeProduct ? `${activeProduct.categoria} · Disponible para entrega inmediata` : undefined}
+        maxWidthClass="max-w-xl"
+      >
+        {activeProduct && (
+          <div className="space-y-4">
+            <div className="relative overflow-hidden rounded-3xl border border-slate-200 bg-white">
+              {activeProduct.imagen_url ? (
+                <button
+                  type="button"
+                  onClick={() => setZoomedImage((z) => !z)}
+                  aria-label={zoomedImage ? 'Ajustar foto completa' : 'Acercar foto'}
+                  className="block w-full overflow-hidden bg-slate-50"
+                >
+                  <img
+                    src={activeProduct.imagen_url}
+                    alt={activeProduct.nombre}
+                    crossOrigin="anonymous"
+                    className={`w-full transition-all duration-300 ${
+                      zoomedImage
+                        ? 'max-h-[75dvh] scale-115 object-cover'
+                        : 'max-h-[58dvh] object-contain'
+                    }`}
+                  />
+                </button>
+              ) : (
+                <div className="flex h-64 w-full items-center justify-center bg-slate-100 text-slate-300">
+                  <Package className="h-16 w-16" />
+                </div>
+              )}
+
+              {activeProduct.imagen_url && (
+                <button
+                  type="button"
+                  onClick={() => setZoomedImage((z) => !z)}
+                  aria-label={zoomedImage ? 'Ver foto completa' : 'Ampliar foto'}
+                  className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-slate-900/75 px-3 py-1.5 text-xs font-bold text-white shadow backdrop-blur hover:bg-slate-900"
+                >
+                  {zoomedImage ? (
+                    <>
+                      <Minimize2 className="h-3.5 w-3.5" />
+                      Ver completa
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="h-3.5 w-3.5" />
+                      Ampliar
+                    </>
+                  )}
+                </button>
+              )}
+
+              {tieneOferta(activeProduct) && (
+                <span className="absolute left-3 top-3 rounded-full bg-coral-500 px-3 py-1 text-xs font-extrabold text-white shadow">
+                  ¡OFERTA! -
+                  {Math.round(
+                    ((activeProduct.precio_catalogo - getPrecioEfectivo(activeProduct)) /
+                      activeProduct.precio_catalogo) *
+                      100
+                  )}
+                  %
+                </span>
+              )}
+            </div>
+
+            {/* Precio y descripción completa */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-baseline gap-2.5">
+                <span
+                  className={`text-3xl font-extrabold tracking-tight ${
+                    tieneOferta(activeProduct) ? 'text-coral-600' : 'text-brand-700'
+                  }`}
+                >
+                  {formatCurrency(getPrecioEfectivo(activeProduct))}
+                </span>
+                {tieneOferta(activeProduct) && (
+                  <span className="text-base font-bold text-slate-400 line-through">
+                    {formatCurrency(activeProduct.precio_catalogo)}
+                  </span>
+                )}
+                <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-extrabold text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Entrega inmediata
+                </span>
+              </div>
+
+              {activeProduct.descripcion && (
+                <p className="rounded-2xl bg-slate-50 p-3.5 text-sm leading-relaxed text-slate-700">
+                  {activeProduct.descripcion}
+                </p>
+              )}
+            </div>
+
+            <a
+              href={buildWhatsappProductUrl(
+                activeProduct.nombre,
+                getPrecioEfectivo(activeProduct),
+                storePerfil?.whatsapp
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex min-h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[#25D366] px-5 text-base font-extrabold text-white shadow-lg shadow-emerald-600/20 transition hover:bg-[#1ebe5d] active:scale-[0.98]"
+            >
+              <MessageCircle className="h-5 w-5" />
+              Pedir por WhatsApp
+            </a>
+          </div>
+        )}
+      </ModalDialog>
     </div>
   );
 }

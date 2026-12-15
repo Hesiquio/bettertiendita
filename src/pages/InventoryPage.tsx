@@ -3,14 +3,16 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   ExternalLink,
+  Eye,
+  EyeOff,
   Globe,
-  Link2,
   Minus,
   Package,
   Pencil,
   Plus,
   RefreshCw,
   Search,
+  Share2,
   Store,
   Trash2,
   X,
@@ -18,11 +20,14 @@ import {
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { GlobalBankModal } from '../components/GlobalBankModal';
 import { ProductFormModal } from '../components/ProductFormModal';
+import { ShareCatalogModal } from '../components/ShareCatalogModal';
 import { InventoryListSkeleton } from '../components/Skeletons';
 import { StoreProfileModal } from '../components/StoreProfileModal';
 import { useToast } from '../components/ToastProvider';
 import { useAuth } from '../contexts/AuthContext';
+import { STORE_NAME } from '../lib/supabase';
 import {
+  actualizarProducto,
   eliminarProducto,
   listarProductos,
   registrarMovimientoStock,
@@ -52,6 +57,7 @@ export function InventoryPage() {
   const [busyProductId, setBusyProductId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [globalBankOpen, setGlobalBankOpen] = useState(false);
+  const [shareCatalogOpen, setShareCatalogOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [globalTemplate, setGlobalTemplate] = useState<ProductoGlobal | null>(null);
   const [productToEdit, setProductToEdit] = useState<Producto | null>(null);
@@ -106,13 +112,26 @@ export function InventoryPage() {
     });
   }, [onlyAvailable, productos, searchQuery, selectedCategory]);
 
-  const handleCopyCatalogLink = async () => {
-    const url = `${window.location.origin}${catalogPath}`;
+  const handleToggleCatalogVisibility = async (producto: Producto) => {
+    if (busyProductId) return;
+    setBusyProductId(producto.id);
+    const nextActivo = !producto.activo;
     try {
-      await navigator.clipboard.writeText(url);
-      showToast('Enlace de tu catálogo copiado', 'success', url);
-    } catch {
-      window.prompt('Copia este enlace de tu catálogo público:', url);
+      const updated = await actualizarProducto(producto.id, { activo: nextActivo });
+      setProductos((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      showToast(
+        nextActivo ? 'Visible en tu catálogo público' : 'Oculto del catálogo público',
+        'info',
+        updated.nombre
+      );
+    } catch (err) {
+      showToast(
+        'No se pudo cambiar visibilidad',
+        'error',
+        err instanceof Error ? err.message : undefined
+      );
+    } finally {
+      setBusyProductId(null);
     }
   };
 
@@ -220,15 +239,15 @@ export function InventoryPage() {
         </div>
       </section>
 
-      {/* Acceso rápido al Catálogo Público */}
+      {/* Acceso rápido al Catálogo Público (completo, por categoría o personalizado) */}
       <div className="mb-4 flex items-center gap-2 rounded-2xl border border-brand-200 bg-brand-50/70 p-2">
         <button
           type="button"
-          onClick={handleCopyCatalogLink}
+          onClick={() => setShareCatalogOpen(true)}
           className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-white px-3 text-xs font-extrabold text-brand-700 shadow-xs transition hover:bg-brand-50 active:scale-[0.98]"
         >
-          <Link2 className="h-4 w-4" />
-          Copiar enlace del catálogo
+          <Share2 className="h-4 w-4" />
+          Compartir catálogo (todo / categoría / a medida)
         </button>
         <Link
           to={catalogPath}
@@ -399,6 +418,29 @@ export function InventoryPage() {
                       <div className="flex shrink-0 items-center gap-1">
                         <button
                           type="button"
+                          disabled={busy}
+                          onClick={() => handleToggleCatalogVisibility(p)}
+                          aria-label={
+                            p.activo
+                              ? `Ocultar ${p.nombre} del catálogo público`
+                              : `Mostrar ${p.nombre} en catálogo público`
+                          }
+                          aria-pressed={!p.activo}
+                          title={
+                            p.activo
+                              ? 'Visible en catálogo (toca para ocultar)'
+                              : 'Oculto del catálogo (toca para mostrar)'
+                          }
+                          className={`flex h-9 w-9 items-center justify-center rounded-xl transition ${
+                            p.activo
+                              ? 'bg-brand-50 text-brand-700 hover:bg-brand-100'
+                              : 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+                          }`}
+                        >
+                          {p.activo ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => {
                             setProductToEdit(p);
                             setModalOpen(true);
@@ -505,6 +547,14 @@ export function InventoryPage() {
           setGlobalTemplate(item);
           setModalOpen(true);
         }}
+      />
+
+      <ShareCatalogModal
+        open={shareCatalogOpen}
+        onClose={() => setShareCatalogOpen(false)}
+        slug={perfil?.slug ?? ''}
+        storeName={perfil?.nombre_tienda || STORE_NAME}
+        productos={productos}
       />
 
       <StoreProfileModal open={profileOpen} onClose={() => setProfileOpen(false)} />
